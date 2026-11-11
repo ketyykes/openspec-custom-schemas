@@ -1,5 +1,7 @@
 # OpenSpec Custom Schemas — TDD Family
 
+> 目前版本：**1.0.0**｜版本紀錄見 [CHANGELOG.md](./CHANGELOG.md)
+
 > **客製版本說明**：這個資料夾收錄 8 個基於 OpenSpec `spec-driven` 的客製 schemas。
 > 與原版相比的主要結構分岔：
 > - 新增 `test-plan` artifact（RED 階段承諾書）

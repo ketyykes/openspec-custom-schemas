@@ -236,6 +236,10 @@ function doBuild() {
   console.log(`✓ 已產生 ${VARIANTS.length} 個 schema 到 build/(共 ${fileCount} 個檔)`);
 }
 
+// 作業系統自動產生的檔案(已列於 .gitignore),--check 不視為孤兒檔。
+/** @type {Set<string>} */
+const IGNORED_NAMES = new Set(['.DS_Store']);
+
 // 檢查 build/ 是否與 src/ 同步(缺檔 / 內容不符 / 多餘檔),不同步則 exit 1。
 function doCheck() {
   const problems = [];
@@ -250,6 +254,7 @@ function doCheck() {
     const dir = path.join(BUILD, v.name);
     if (!fs.existsSync(dir)) { problems.push(`missing dir: ${v.name}/`); continue; }
     for (const rel of listFiles(dir)) {
+      if (IGNORED_NAMES.has(path.posix.basename(rel))) continue;
       if (!expected.has(rel)) problems.push(`orphan:   ${v.name}/${rel}`);
     }
   }
@@ -257,6 +262,7 @@ function doCheck() {
   if (fs.existsSync(BUILD)) {
     const expectedDirs = new Set(VARIANTS.map((v) => v.name));
     for (const entry of fs.readdirSync(BUILD, { withFileTypes: true })) {
+      if (IGNORED_NAMES.has(entry.name)) continue;
       if (!expectedDirs.has(entry.name)) {
         problems.push(`orphan:   ${entry.name}${entry.isDirectory() ? '/' : ''}`);
       }
