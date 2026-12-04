@@ -1,6 +1,6 @@
 # OpenSpec Custom Schemas — TDD Family
 
-> **客製版本說明**：這個資料夾收錄 8 個基於 OpenSpec `spec-driven` 的客製 schemas。
+> **客製版本說明**：這個資料夾收錄 10 個基於 OpenSpec `spec-driven` 的客製 schemas。
 > 與原版相比的主要結構分岔：
 > - 新增 `test-plan` artifact（RED 階段承諾書）
 > - 新增 `overview` artifact（純人類視覺版）
@@ -10,7 +10,7 @@
 > 與原版的相容性：仍使用 OpenSpec 標準的 artifact-graph 機制；
 > 只是在 schema 內透過 instruction 強化紀律，不改動 CLI 行為。
 
-這個資料夾收錄 8 個自製的 OpenSpec custom schemas。它們把四項核心開發紀律
+這個資料夾收錄 10 個自製的 OpenSpec custom schemas。它們把四項核心開發紀律
 （test-driven-development、subagent-driven-development、parallel-agent dispatch、
 git-worktree 隔離）**內嵌**進 OpenSpec 的 artifact + apply.instruction，讓任何
 環境不需額外外掛也能保有同樣紀律。另外除 lite 變體外，每個 schema 都提供
@@ -28,12 +28,14 @@ UI mockups、DB 關聯圖、時序圖與資料遷移流程）；建立前會先�
 | `tdd-subagent-worktree`    | 每 task 派 subagent + 每 group 一次合併審查（spec + 品質，修復上限 3 輪） | ✅ |
 | `tdd-parallel`             | 多 subagent 並行批次 | ❌ |
 | `tdd-parallel-worktree`    | 多 subagent 並行批次 | ✅ |
+| `tdd-parallel-review`          | 同批 group 並行（每 task 派 subagent）+ 每 group 一次合併審查（spec + 品質，修復上限 3 輪） | ❌ |
+| `tdd-parallel-review-worktree` | 同批 group 並行（每 task 派 subagent）+ 每 group 一次合併審查（spec + 品質，修復上限 3 輪） | ✅ |
 | `tdd-sequential-lite`          | 單 agent 順序（精簡：無 design / overview） | ❌ |
 | `tdd-sequential-lite-worktree` | 單 agent 順序（精簡：無 design / overview） | ✅ |
 
 ## 架構：單一來源 + 產生器（`src/` → `build/`）
 
-8 個變體高度重複：共用 template 完全相同、多數 artifact 的 `instruction`
+10 個變體高度重複：共用 template 完全相同、多數 artifact 的 `instruction`
 逐字一致（lean 變體僅做定向字串替換）。但 **OpenSpec 執行期沒有任何去重機制**：schema 沒有繼承 / overlay，
 template loader 也不會 fallback 到共用目錄（`instruction-loader.ts` 的
 `loadTemplate` 只讀該 schema 自己的 `templates/`，找不到就直接報錯）。因此去重
@@ -43,14 +45,15 @@ template loader 也不會 fallback 到共用目錄（`instruction-loader.ts` 的
 
 ```
 src/            ← 唯一要維護的來源（去重後）
-  variants/     每個變體的檔頭（name / version / description），8 份；內容本就各異
+  variants/     每個變體的檔頭（name / version / description），10 份；內容本就各異
   artifacts/    artifact 區塊，只存唯一版本：
                   proposal / specs / design / test-plan / overview（完整變體共用，各 1 份；lean 變體由 build 定向替換拿掉 design / overview 引用）
                   tasks.yaml（共用主體；requires 由 build 依模式補齊）
-                  execution-plan.subagent / execution-plan.parallel
+                  execution-plan.subagent / execution-plan.parallel /
+                  execution-plan.parallel-review
                   environment（worktree 專用）
   apply/        apply body，每個變體各 1 份（各變體真正獨有的行為核心）
-  templates/    9 份唯一 template（去重版；未去重時 8 個變體共 52 份實體檔）
+  templates/    10 份唯一 template（去重版；未去重時 10 個變體共 67 份實體檔）
   build.mjs     產生器（零依賴 Node ESM，僅用 fs/path/url 內建模組；
                 建議 Node.js ≥ 20，與 OpenSpec 本身的執行環境要求一致）
 
@@ -60,7 +63,7 @@ build/          ← 產生物；OpenSpec 直接可用，安裝時從這裡複製
 
 工作流：
 
-- **改共用內容 → 只改 `src/` 一處 → `node src/build.mjs` → 8 個變體同步更新。**
+- **改共用內容 → 只改 `src/` 一處 → `node src/build.mjs` → 10 個變體同步更新。**
 - `build/` 每個 `schema.yaml` 頂端有 `# GENERATED FILE` 標記；請勿手改。
 - `node src/build.mjs --check` 檢查 `build/` 是否與 `src/` 同步（未同步則 exit 1），
   也會偵測 `build/` 頂層的孤兒資料夾與散檔；可在 commit 前 / CI 使用。
@@ -70,10 +73,10 @@ build/          ← 產生物；OpenSpec 直接可用，安裝時從這裡複製
 
 | 內容 | 處理 |
 |------|------|
-| 6 份共用 template | `src/templates/` 各 1 份（lean 變體只輸出其中 4 份；subagent 變體的 tasks.md 由 build 定向加註審查單位、design.md 定向預留 `## Deferred Findings` 區段） |
-| execution-plan template（subagent / parallel 兩版） | 各 1 份；輸出時一律命名 `execution-plan.md` |
-| proposal / specs / design / test-plan / overview 的 artifact 區塊 | `src/artifacts/` 各 1 份（完整變體共用；lean 變體由 build 定向替換拿掉 design / overview 引用；subagent 變體的 design 由 build 定向加入 Deferred Findings 段落說明） |
-| tasks 區塊 | 共用主體 1 份；`requires` 由 build 依模式補上 `execution-plan`；subagent 模式由 build 定向插入群組審查規則 |
+| 6 份共用 template | `src/templates/` 各 1 份（lean 變體只輸出其中 4 份；subagent / parallel-review 變體的 tasks.md 由 build 定向加註審查單位、design.md 定向預留 `## Deferred Findings` 區段） |
+| execution-plan template（subagent / parallel / parallel-review 三版） | 各 1 份；輸出時一律命名 `execution-plan.md` |
+| proposal / specs / design / test-plan / overview 的 artifact 區塊 | `src/artifacts/` 各 1 份（完整變體共用；lean 變體由 build 定向替換拿掉 design / overview 引用；subagent / parallel-review 變體的 design 由 build 定向加入 Deferred Findings 段落說明） |
+| tasks 區塊 | 共用主體 1 份；`requires` 由 build 依模式補上 `execution-plan`；subagent / parallel-review 模式由 build 定向插入群組審查規則（parallel-review 另加「group 即並行 lane」的對齊規則） |
 | environment 區塊 + template | worktree 專用，各 1 份 |
 | apply 的 requires / tracks 標頭 | 由 build 依變體組成（`applyPrefix()`：除 overview 外全列；worktree 加 environment） |
 | **apply body** | **每變體 1 份**。worktree 版把「共用同一個 worktree」的意識織入 Step 0、dispatch context、Forbidden 三處，屬各變體專屬，不宜機械拼接 |
@@ -86,10 +89,14 @@ build/          ← 產生物；OpenSpec 直接可用，安裝時從這裡複製
 2. 新增 `src/variants/<name>.head.yaml`（name / version / description）。
 3. 新增 `src/apply/<name>.txt`（apply body，完整撰寫，不與其他變體拼接——
    這是唯一「刻意不去重」的部分，見上表）。
-4. 若 `mode` 是全新模式（非既有的 `sequential` / `subagent` / `parallel`）：
+4. 若 `mode` 是全新模式（非既有的 `sequential` / `subagent` / `parallel` /
+   `parallel-review`）：
    新增 `src/artifacts/execution-plan.<mode>.yaml` 與
    `src/templates/execution-plan.<mode>.md`。`build.mjs` 會用 `v.mode` 字串
    直接組出檔名去讀，不需改動 `buildSchema()` / `buildFiles()` 的邏輯。
+   例外：新模式若也採「每 group 一次有界審查」，要把它加進 `build.mjs` 的
+   `GROUP_REVIEW_MODES`，tasks / design 才會帶上審查單位規則與
+   `## Deferred Findings` 區段。
 5. 執行 `node src/build.mjs` 產生，再用 `node src/build.mjs --check` 確認同步。
 6. 手動更新本 README 最上方的「家族成員」與「變體差異對照」兩個表格——
    這兩張表是人工維護，不是 `build.mjs` 的產生物。
@@ -100,7 +107,7 @@ build/          ← 產生物；OpenSpec 直接可用，安裝時從這裡複製
 
 ## 完成狀態
 
-8/8 變體皆由 `src/build.mjs` 產生到 `build/`：
+10/10 變體皆由 `src/build.mjs` 產生到 `build/`：
 
 - ✅ `tdd-sequential` — 純 TDD 順序
 - ✅ `tdd-sequential-worktree` — + worktree 隔離（含 environment.md）
@@ -108,6 +115,8 @@ build/          ← 產生物；OpenSpec 直接可用，安裝時從這裡複製
 - ✅ `tdd-subagent-worktree` — subagent + worktree，修復迴圈有界（含 environment.md + execution-plan.md）
 - ✅ `tdd-parallel` — + 批次並行派發（含 execution-plan.md，無 per-group 審查）
 - ✅ `tdd-parallel-worktree` — parallel + worktree（含 environment.md + execution-plan.md）
+- ✅ `tdd-parallel-review` — 同批 group 並行派發 + 每 group 一次合併審查，修復迴圈有界（含 execution-plan.md）
+- ✅ `tdd-parallel-review-worktree` — parallel-review + worktree（含 environment.md + execution-plan.md）
 - ✅ `tdd-sequential-lite` — 精簡版：無 design / overview
 - ✅ `tdd-sequential-lite-worktree` — 精簡版 + worktree 隔離（含 environment.md）
 
@@ -125,7 +134,7 @@ proposal
 tasks 直接依賴：specs + test-plan + design（非 sequential 變體另加 execution-plan）
 environment（worktree 專用）直接依賴：proposal，獨立於上圖之外
 
-* execution-plan 僅 subagent / parallel 變體存在；sequential 變體沒有這個節點。
+* execution-plan 僅 subagent / parallel / parallel-review 變體存在；sequential 變體沒有這個節點。
 ```
 
 lite 變體（`tdd-sequential-lite[-worktree]`）沒有 design 與 overview：
@@ -147,7 +156,7 @@ lite 變體（`tdd-sequential-lite[-worktree]`）沒有 design 與 overview：
 
 注意：`tasks.requires` 同時列出 `specs`、`test-plan`、`design`，與原版 `spec-driven`
 的依賴語意對齊（即便 `test-plan` 已 require `specs`，仍顯式列出以避免 resolver
-的傳遞依賴假設不同）。subagent / parallel 變體另外顯式加入 `execution-plan`。
+的傳遞依賴假設不同）。subagent / parallel / parallel-review 變體另外顯式加入 `execution-plan`。
 lite 變體無 design，故只列 `specs`、`test-plan`。
 
 `apply.requires` 則列出**除 `overview` 外的所有 artifacts**（由 build 依變體組成）：
@@ -158,16 +167,16 @@ overview 是純人類讀物，不 gate apply；其餘 artifact 都是 apply.inst
 
 ## 變體差異對照
 
-| Artifact | sequential | sequential-worktree | subagent | subagent-worktree | parallel | parallel-worktree | sequential-lite | sequential-lite-worktree |
-|----------|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
-| `proposal` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `specs` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `design` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | — |
-| `test-plan` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `overview` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | — |
-| `tasks` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
-| `execution-plan` | — | — | ✅ | ✅ | ✅ | ✅ | — | — |
-| `environment` | — | ✅ | — | ✅ | — | ✅ | — | ✅ |
+| Artifact | sequential | sequential-worktree | subagent | subagent-worktree | parallel | parallel-worktree | parallel-review | parallel-review-worktree | sequential-lite | sequential-lite-worktree |
+|----------|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|:-:|
+| `proposal` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `specs` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `design` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | — |
+| `test-plan` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `overview` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | — |
+| `tasks` | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| `execution-plan` | — | — | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ | — | — |
+| `environment` | — | ✅ | — | ✅ | — | ✅ | — | ✅ | — | ✅ |
 
 設計理由：
 - **sequential 不需要 `execution-plan`**：只有一條時間軸，沒有 dispatch 決策要記錄。
@@ -224,6 +233,14 @@ overview 是純人類讀物，不 gate apply；其餘 artifact 都是 apply.inst
    兩段共用每 group 最多 3 輪的修復預算（第 2、3 輪逐級升級 Implementer 模型），預算用完
    仍未解的 medium 以上發現記錄到 design.md 的 `## Deferred Findings` 後照常推進，最終審查
    與收尾報告會再帶出這份清單。
+9. **parallel-review = subagent 的橫向並行版**：tasks.md 的 `##` group 同時是並行 lane 與
+   審查單位。同一批（batch）內檔案互不重疊的 group 並排推進，group 內仍是每對 RED/GREEN
+   派一個全新 Implementer、依序執行；整批以「波次」同步——實作波次 → 審查波次 →
+   修復波次 → 重審波次，Reviewer 與修復者也是並行派發。審查規則（嚴重度、通過條件、
+   每 group 3 輪預算、Deferred Findings）與原則 8 完全相同。每個會寫入程式碼的波次結束後，
+   orchestrator 都跑一次 wave gate（讀回報、檢查有無越界改檔、完整測試）；所有 group
+   通過或延遲後才進下一批。因為多個子 agent 共用同一個工作目錄，Implementer 只跑自己
+   group 的測試、只以明確路徑 commit 自己 group 的檔案，修復也限制在該 group 的檔案範圍內。
 
 ## 已知限制 / 環境前提
 

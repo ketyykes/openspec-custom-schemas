@@ -1,4 +1,4 @@
-// build.mjs — 把 src/ 的去重素材組裝成 8 個自足的 OpenSpec schema 資料夾到 build/。
+// build.mjs — 把 src/ 的去重素材組裝成 10 個自足的 OpenSpec schema 資料夾到 build/。
 //
 // 用法:
 //   node src/build.mjs           產生 build/(會先清空 build/ 再重建)
@@ -32,9 +32,10 @@ function applyPrefix(v) {
   return `apply:\n  requires: [${requires.join(', ')}]\n  tracks: tasks.md\n  instruction: |\n`;
 }
 
-// 8 個變體 = 執行模式 {sequential, subagent, parallel} × worktree {false, true}
+// 10 個變體 = 執行模式 {sequential, subagent, parallel, parallel-review} × worktree {false, true}
 // + 2 個 lean 變體(去掉 design / overview,只留 proposal / specs / test-plan / tasks;
 //   lean 目前僅支援 sequential 模式)。
+// parallel-review = parallel 的批次並行 + subagent 的每 group 有界審查。
 const VARIANTS = [
   { name: 'tdd-sequential',               mode: 'sequential', worktree: false },
   { name: 'tdd-sequential-worktree',      mode: 'sequential', worktree: true  },
@@ -42,9 +43,19 @@ const VARIANTS = [
   { name: 'tdd-subagent-worktree',        mode: 'subagent',   worktree: true  },
   { name: 'tdd-parallel',                 mode: 'parallel',   worktree: false },
   { name: 'tdd-parallel-worktree',        mode: 'parallel',   worktree: true  },
+  { name: 'tdd-parallel-review',          mode: 'parallel-review', worktree: false },
+  { name: 'tdd-parallel-review-worktree', mode: 'parallel-review', worktree: true  },
   { name: 'tdd-sequential-lite',          mode: 'sequential', worktree: false, lean: true },
   { name: 'tdd-sequential-lite-worktree', mode: 'sequential', worktree: true,  lean: true },
 ];
+
+// 具備「每 group 一次有界審查」的模式:tasks / design 的定向插入
+// (審查單位規則、Deferred Findings 區段)由這些模式共用。
+/** @type {string[]} */
+const GROUP_REVIEW_MODES = ['subagent', 'parallel-review'];
+
+/** @type {(v: { mode: string }) => boolean} */
+const hasGroupReview = (v) => GROUP_REVIEW_MODES.includes(v.mode);
 
 // 完整變體都有的 6 份共用 template;lean 變體只輸出其中 4 份(無 design / overview)。
 const SHARED_TEMPLATES = ['proposal.md', 'spec.md', 'design.md', 'test-plan.md', 'overview.md', 'tasks.md'];
@@ -90,17 +101,25 @@ function buildSchema(v) {
   if (!tasks.endsWith('    requires:\n')) {
     throw new Error(`tasks.yaml 必須以 '    requires:' 收尾,build 依此補相依項: src/artifacts/tasks.yaml`);
   }
-  if (v.mode === 'subagent') {
-    // subagent 變體的審查單位是 tasks.md 的 `##` 群組:規劃期就要求每個群組
-    // 收尾於 spec 完整狀態,避免中間態落在審查邊界上(見 apply 的 coherence pre-flight)
+  if (hasGroupReview(v)) {
+    // 群組審查模式的審查單位是 tasks.md 的 `##` 群組:規劃期就要求每個群組
+    // 收尾於 spec 完整狀態,避免中間態落在審查邊界上(見 apply 的 coherence 檢查)
+    /** @type {string} */
+    let groupRules = '      - Review runs per group (`##` section), not per task: every group must\n'
+      + '        end in a spec-coherent state — no dangling intermediate state (e.g.,\n'
+      + '        a helper nothing in the group consumes) at the group boundary\n'
+      + '      - Keep groups reviewable: at most 3 RED/GREEN pairs per group\n';
+    if (v.mode === 'parallel-review') {
+      // parallel-review 的群組同時是並行 lane:群組編號必須與 execution-plan 的批次定義對齊
+      groupRules += '      - Groups are the parallel lanes of execution-plan.md: one `##` section\n'
+        + '        per group in its Batch definition, same numbers and names; a group\n'
+        + '        with `Depends on: §N` sits in a later batch than §N\n';
+    }
     tasks = mustReplace(
       tasks,
       '      - Cross-group dependencies: state `Depends on: §N` on the line under the group header\n',
       '      - Cross-group dependencies: state `Depends on: §N` on the line under the group header\n'
-      + '      - Review runs per group (`##` section), not per task: every group must\n'
-      + '        end in a spec-coherent state — no dangling intermediate state (e.g.,\n'
-      + '        a helper nothing in the group consumes) at the group boundary\n'
-      + '      - Keep groups reviewable: at most 3 RED/GREEN pairs per group\n',
+      + groupRules,
       'artifacts/tasks.yaml'
     );
   }
@@ -111,8 +130,8 @@ function buildSchema(v) {
   let proposal = read('artifacts/proposal.yaml');
   let specs = read('artifacts/specs.yaml');
   let design = read('artifacts/design.yaml');
-  if (v.mode === 'subagent') {
-    // subagent 變體的審查 fix-loop 有界(3 輪):預算用完仍剩 medium/high 的發現
+  if (hasGroupReview(v)) {
+    // 群組審查模式的審查 fix-loop 有界(3 輪):預算用完仍剩 medium/high 的發現
     // 由 apply 記錄到 design.md 的 `## Deferred Findings`,設計期先預留該區段
     design = mustReplace(
       design,
@@ -174,7 +193,7 @@ function buildFiles(v) {
       'templates/spec.md'
     );
   }
-  if (v.mode === 'subagent') {
+  if (hasGroupReview(v)) {
     // design.md template 預留 Deferred Findings 區段,與 design.yaml 的定向插入對齊
     files['templates/design.md'] = mustReplace(
       files['templates/design.md'],
@@ -193,12 +212,19 @@ function buildFiles(v) {
       'templates/design.md'
     );
     // tasks.md template 的檔頂註解加上審查單位說明,與 tasks.yaml 的定向插入對齊
+    /** @type {string} */
+    let reviewUnitNote = '  Review unit = the ## group: each group must end spec-coherent\n'
+      + '  (no dangling intermediate state; at most 3 RED/GREEN pairs).\n';
+    if (v.mode === 'parallel-review') {
+      // parallel-review 的群組同時是並行 lane,與 tasks.yaml 的定向插入對齊
+      reviewUnitNote += '  Each ## group is also a parallel lane of execution-plan.md:\n'
+        + '  groups of one batch share no files.\n';
+    }
     files['templates/tasks.md'] = mustReplace(
       files['templates/tasks.md'],
       '  Naming prefix: RED / GREEN / REFACTOR\n',
       '  Naming prefix: RED / GREEN / REFACTOR\n'
-      + '  Review unit = the ## group: each group must end spec-coherent\n'
-      + '  (no dangling intermediate state; at most 3 RED/GREEN pairs).\n',
+      + reviewUnitNote,
       'templates/tasks.md'
     );
   }
