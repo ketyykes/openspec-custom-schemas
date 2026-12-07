@@ -1,0 +1,136 @@
+  - id: execution-plan
+    generates: execution-plan.md
+    description: Parallel reviewed-batch plan — units, batches of groups, independence proof, per-task contract, model assignment, reviewer roles, review-findings contract (severity + fix budget), failure policy, wave gate
+    template: execution-plan.md
+    instruction: |
+      Create execution-plan.md to declare how subagents execute the tasks:
+      groups dispatched side by side in batches, one bounded review per group.
+
+      Sections (in order):
+      - **Mode**: must be `parallel-review`.
+      - **Units**: the tasks.md `##` group is both the parallel lane and the
+        review unit. Groups of one batch run side by side; tasks inside a
+        group run one after another, one fresh Implementer per RED/GREEN
+        pair (a REFACTOR task is its own dispatch); one group review (spec
+        compliance + code quality, two sections of a single report by a
+        single reviewer) runs once per group at the group boundary
+        (mid-group states are legitimately intermediate and are not
+        reviewed). Record the three planning rules groups must satisfy:
+        every group ends in a spec-coherent state, stays within
+        3 RED/GREEN pairs, and shares no file with — and does not depend
+        on — another group of its batch.
+      - **Batch definition**: a table of batches with the groups each batch
+        contains plus rationale (why those groups can run side by side, why
+        later batches must wait for earlier ones). Batches run sequentially;
+        groups within a batch run in parallel. A group that depends on
+        another group (`Depends on: §N`) goes in a later batch than §N.
+      - **Independence proof**: for every batch, prove its groups can run in
+        parallel by listing each group's dependencies and its file set —
+        every file its tasks touch or create, tests included. Compute the
+        file intersection between the batch's groups; it MUST be empty for
+        the batch to be parallel-safe. State the conclusion explicitly per
+        batch. The file set also scopes each group's review diff and bounds
+        what its Implementers may touch.
+      - **Per-task contract**: list exactly what each dispatched Implementer receives.
+        Subagents do not inherit the main conversation context, so this contract
+        is what they get. Required entries:
+        - Full task text from tasks.md (RED + GREEN pair)
+        - Matching entry in test-plan.md (test name / scenario / assertion / why first / tier)
+        - Relevant spec.md section (the capability's requirement + scenarios)
+        - Relevant design.md section (decisions / risks affecting this task)
+        - For an intermediate-state task: one line naming which later task in
+          the group consumes its output, and how
+        - The group's file set from the Independence proof (touch nothing
+          outside it; report BLOCKED if the task cannot be done inside it)
+        - Parallel-safety rules: run only the group's own tests (the
+          orchestrator runs the full suite at the wave gate); commit only
+          the group's own files, staged by explicit path
+        - Explicit "not given" list (other groups' tasks, unrelated capability specs)
+        - Worktree path from environment.md (only if this schema includes an
+          environment artifact — worktree variants)
+      - **Per-implementer model assignment**: a table mapping each dispatch
+        unit (RED/GREEN pair or REFACTOR task) to a model
+        (haiku / sonnet / opus) with a one-line reason. Upgrade rules:
+        context gap → add context, redispatch with the
+        same model; reasoning gap → upgrade model; task too large → split;
+        plan itself wrong → escalate to a human.
+      - **Reviewer roles**: two roles, each with default_model + rationale + review checklist:
+        - **Group Reviewer** (default_model: `opus`); reviews one group's
+          diff (the group's file set, since the batch started) and returns
+          one report with two sections, in order.
+          Section A — Spec compliance: requirement coverage of the capability,
+          scope creep, RED → Scenario mapping per task, no intermediate state
+          left dangling at the group boundary; never comments on
+          naming/structure/quality. Section B — Code quality: idioms,
+          duplication (including between the group's tasks), edge cases,
+          error handling, readability; never re-litigates whether the spec
+          is right. Every finding carries a severity tag, belongs to exactly
+          one section, and names the task number(s) it concerns. Group
+          Reviewers of one batch are dispatched in parallel.
+        - **Final Code Reviewer** (default_model: `opus`); after all batches
+          complete, reviews the full set of commits for cross-group integration:
+          naming/pattern consistency across groups, duplicated logic introduced
+          by separate groups, combined diff staying within the proposal's scope.
+          Also receives design.md's `## Deferred Findings` list and gives a
+          verdict per entry (stands / resolved / false positive); verdicts
+          are not findings and trigger no fix round. Never re-reviews
+          single-group details beyond that (the group review covered those).
+      - **Review findings**: the contract every reviewer (group review / Final
+        review) reports against; the orchestrator pastes this section into
+        every reviewer dispatch.
+        - Severity scale — each finding carries exactly one tag:
+          - `high`: spec requirement missing or violated; wrong behavior; a
+            RED test that does not map to its Scenario; data loss, security,
+            or crash path
+          - `medium`: partial coverage; scope creep; unhandled edge case;
+            duplication that will diverge; misleading naming or error handling
+          - `low`: style, readability, cosmetic, optional improvement
+        - Pass rule (k = fix rounds already used): the first review (k = 0)
+          passes only with zero findings of any severity in either section —
+          a low-only list still triggers fix round 1. A re-review (k ≥ 1)
+          passes with zero `medium` / `high` findings in either section;
+          leftover `low` findings are recorded, never fixed on their own.
+        - Fix budget: 3 fix rounds per group, shared by both sections (Final
+          review: 3 rounds total); every group keeps its own count. Round 1
+          fixes every finding at the highest tier assigned to the affected
+          tasks; rounds 2-3 fix `medium` / `high` (`low` optional) at one
+          tier up, then the strongest tier. Failed groups of one batch are
+          fixed in parallel, each inside its own file set. A re-review
+          receives the previous findings and marks each resolved / unresolved
+          first; new findings count against the same budget.
+        - Budget exhausted with `medium` / `high` remaining → the orchestrator
+          records them under `## Deferred Findings` in design.md and proceeds;
+          there is never a 4th round.
+      - **Failure policy**: what happens when a group fails (a unit still
+        BLOCKED after the upgrade rules, or a failed wave gate pinned on
+        the group). Pick one of:
+        - `abort batch`: stop the whole batch immediately; rollback already-committed parts.
+        - `continue others`: mark the failed group BLOCKED; let the other
+          groups run on through review and fixes; revisit at batch end.
+        - `rollback all`: revert every commit in the batch; redispatch the entire batch.
+        Default is `continue others` — independent failures should not block
+        independent progress.
+      - **Wave gate**: list the steps the orchestrator applies after every
+        implement wave and every fix wave (read reports; conflict check
+        against the file sets; full test suite).
+      - **Escalation**:
+        - Fix rounds are bounded by the Review findings budget above; model
+          upgrades happen per round, never as "one more try" past round 3.
+        - Section A's judgment is inconsistent (e.g., flips verdicts between
+          rounds on unchanged code) → escalate to a human for spec
+          clarification.
+        - Section B vs. Implementer style disagreement → existing codebase style wins.
+        - Any review BLOCKED for over 30 minutes → escalate to a human.
+
+      Model selection principle:
+      use the least powerful model that can handle each task or role to
+      conserve cost and increase speed. Model names (haiku / sonnet / opus)
+      are Claude tiers used as examples; on hosts without them, map to the
+      closest fast / balanced / strongest equivalents.
+
+      This file is read at the start of every batch and on every dispatch
+      during apply; keep the Batch definition and the Independence proof in
+      sync with tasks.md's groups after any task or group is added or removed.
+    requires:
+      - test-plan
+
